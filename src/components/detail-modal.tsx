@@ -219,7 +219,7 @@ export function DetailModal({ item, onClose }: { item: SearchResultItem | null; 
                       </button>
                       <span className="text-sm text-faint">共 {episodes.length} 集</span>
                     </div>
-                    <button className="btn-primary btn-sm" onClick={copyLinks}>
+                    <button className="btn-primary btn-sm" onClick={() => play(reversed ? detail.episodes.length - 1 : 0)}>▶ 立即播放</button><button className="btn-ghost btn-sm" onClick={copyLinks}>
                       复制链接
                     </button>
                   </div>
