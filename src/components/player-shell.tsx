@@ -440,7 +440,7 @@ export function PlayerShell({
       const heights = hls.levels
         .map((level) => level.height)
         .filter((h): h is number => typeof h === 'number' && h > 0);
-      if (heights.length > 0) reportQuality(Math.max(...heights));
+      if (heights.length > 0) reportQuality(Math.max(...heights)); try { const art = artRef.current as unknown as { setting?: { add: (o: unknown) => void; remove?: (n: string) => void } }; if (art?.setting && hls.levels.length > 1) { art.setting.remove?.('hls-quality'); art.setting.add({ name: 'hls-quality', html: '画质', tooltip: '自动', selector: [{ html: '自动', default: true, value: -1 }, ...hls.levels.map((l, i) => ({ html: l.height ? `${l.height}P` : `${Math.round((l.bitrate || 0) / 1000)}K`, value: i }))], onSelect: (item: { html: string; value: number }) => { hls.currentLevel = item.value; return item.html; } }); } } catch {}
       // 进度恢复复用媒体事件那套：duration 未就绪时不消费标记，挂事件重试
       triggerRestore();
     });
