@@ -14,6 +14,7 @@ import { attachVolumeBoost, type VolumeBoostHandle } from '@/lib/volume-boost';
 import { CONTROL_SHOW_CLASS, syncMiniProgressBar } from '@/lib/mini-progress-bar';
 import { loadCacheSettings } from '@/lib/video-cache';
 import { formatTime } from '@/lib/utils';
+import type { DanmuComment } from '@/lib/danmu';
 import { prefersTouchPointer } from '@/lib/touch-pointer';
 import {
   findActiveSegment,
@@ -109,6 +110,8 @@ interface PlayerShellProps {
   onNextEpisode?: () => void;
   hasPrevEpisode?: boolean;
   hasNextEpisode?: boolean;
+  /** 当前集数（1 起）：弹幕按片名 + 集数同步匹配平台弹幕 */
+  danmuEpisode?: number;
 }
 
 export function PlayerShell({
@@ -137,6 +140,7 @@ export function PlayerShell({
   onNextEpisode,
   hasPrevEpisode,
   hasNextEpisode,
+  danmuEpisode = 1,
 }: PlayerShellProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -145,6 +149,10 @@ export function PlayerShell({
   const volumeBoostRef = useRef<VolumeBoostHandle | null>(null);
   const [error, setError] = useState('');
   const [hint, setHint] = useState('');
+  const [danmuEnabled, setDanmuEnabled] = useState(true);
+  useEffect(() => {
+    try { setDanmuEnabled(localStorage.getItem('libretv-danmu') !== '0'); } catch { /* 忽略 */ }
+  }, []);
   // 起播前的品牌占位图（沿用旧版 nomedia 素材），实际开始播放后隐藏
   const [showPoster, setShowPoster] = useState(true);
   const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -155,14 +163,14 @@ export function PlayerShell({
     pendingStart, onPendingStart, onPlayerApi, onRecordSegment,
     episodeKey, nextUrl, nextEpisodeKey,
     getRestorePosition, onTimeUpdate, onEnded, onPause, onQuality, onRequestSwitchSource,
-    onPrevEpisode, onNextEpisode, hasPrevEpisode, hasNextEpisode,
+    onPrevEpisode, onNextEpisode, hasPrevEpisode, hasNextEpisode, danmuEpisode,
   });
   propsRef.current = {
     url, title, adFilter, autoplayNext, skipMark, autoSkipSegments, volumeBoost, miniProgressBar,
     pendingStart, onPendingStart, onPlayerApi, onRecordSegment,
     episodeKey, nextUrl, nextEpisodeKey,
     getRestorePosition, onTimeUpdate, onEnded, onPause, onQuality, onRequestSwitchSource,
-    onPrevEpisode, onNextEpisode, hasPrevEpisode, hasNextEpisode,
+    onPrevEpisode, onNextEpisode, hasPrevEpisode, hasNextEpisode, danmuEpisode,
   };
 
   /** 上报实测画质：多次上报取大值由调用方决定，这里只管把拿到的高度传出去 */
@@ -603,6 +611,21 @@ export function PlayerShell({
           tooltip: '下一集 (Alt+→)',
           click: () => {
             if (propsRef.current.hasNextEpisode) propsRef.current.onNextEpisode?.();
+          },
+        },
+        {
+          name: 'danmu-toggle',
+          index: 20,
+          position: 'right',
+          html: '<span style="font-size:13px;line-height:1">弹幕</span>',
+          tooltip: '弹幕开/关',
+          click: () => {
+            setDanmuEnabled((v) => {
+              const next = !v;
+              try { localStorage.setItem('libretv-danmu', next ? '1' : '0'); } catch { /* 忽略 */ }
+              showHint(next ? '弹幕已开启' : '弹幕已关闭');
+              return next;
+            });
           },
         },
       ],
@@ -1097,6 +1120,100 @@ export function PlayerShell({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [adFilter]);
+
+  // —— 弹幕同步：按片名 + 集数拉取平台弹幕（/api/danmu → danmu_api），
+  //    跟随播放进度滚动显示；全屏时图层挂在播放器内部，照常可见。 ——
+  useEffect(() => {
+    const art = artRef.current;
+    if (!danmuEnabled || !art?.template?.$player || !title) return;
+    const playerEl = art.template.$player as HTMLElement;
+    const layer = document.createElement('div');
+    layer.style.cssText =
+      'position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:15;';
+    playerEl.appendChild(layer);
+
+    let comments: DanmuComment[] = [];
+    let pointer = 0;
+    let lastTime = -1;
+    const laneFreeAt = new Array(9).fill(0);
+    const controller = new AbortController();
+
+    fetch(`/api/danmu?title=${encodeURIComponent(title)}&episode=${danmuEpisode}`, {
+      signal: controller.signal,
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { count?: number; comments?: DanmuComment[] } | null) => {
+        if (!data?.comments?.length) return;
+        comments = data.comments;
+        const now = artRef.current?.currentTime ?? 0;
+        pointer = comments.findIndex((c) => c.time >= now);
+        if (pointer < 0) pointer = comments.length;
+        showHint(`弹幕 ${data.count ?? comments.length} 条`);
+      })
+      .catch(() => { /* 弹幕拉取失败不影响播放 */ });
+
+    const spawn = (c: DanmuComment) => {
+      const width = layer.clientWidth || playerEl.clientWidth || 640;
+      const height = layer.clientHeight || playerEl.clientHeight || 360;
+      const el = document.createElement('div');
+      el.textContent = c.text;
+      const fontSize = Math.max(14, Math.min(22, Math.round(height / 18)));
+      el.style.cssText =
+        `position:absolute;white-space:nowrap;font-size:${fontSize}px;font-weight:600;` +
+        `color:${c.color};opacity:.92;text-shadow:0 1px 2px #000,0 0 4px #000;will-change:transform;`;
+      layer.appendChild(el);
+      const elWidth = el.offsetWidth || 120;
+      if (c.mode === 0) {
+        const nowMs = performance.now();
+        let lane = laneFreeAt.findIndex((t) => t <= nowMs);
+        if (lane < 0) lane = Math.floor(Math.random() * laneFreeAt.length);
+        laneFreeAt[lane] = nowMs + 2600;
+        el.style.top = `${8 + lane * (fontSize + 8)}px`;
+        el.style.left = '0';
+        const anim = el.animate(
+          [
+            { transform: `translateX(${width}px)` },
+            { transform: `translateX(${-elWidth - 8}px)` },
+          ],
+          { duration: 8200, easing: 'linear' }
+        );
+        anim.onfinish = () => el.remove();
+      } else {
+        el.style.left = '50%';
+        el.style.transform = 'translateX(-50%)';
+        el.style[c.mode === 1 ? 'top' : 'bottom'] = '10px';
+        const anim = el.animate([{ opacity: 0.95 }, { opacity: 0.95 }], { duration: 4200 });
+        anim.onfinish = () => el.remove();
+      }
+    };
+
+    const timer = setInterval(() => {
+      const current = artRef.current;
+      if (!current || !comments.length || current.video?.paused) return;
+      const t = current.currentTime;
+      if (typeof t !== 'number' || !Number.isFinite(t)) return;
+      if (lastTime >= 0 && (t < lastTime - 1 || t > lastTime + 3)) {
+        // 拖进度：重新定位弹幕指针，清掉画面上旧弹幕
+        pointer = comments.findIndex((c) => c.time >= t);
+        if (pointer < 0) pointer = comments.length;
+        layer.replaceChildren();
+      }
+      lastTime = t;
+      let spawned = 0;
+      while (pointer < comments.length && comments[pointer].time <= t + 0.15 && spawned < 14) {
+        if (comments[pointer].time >= t - 1.2) spawn(comments[pointer]);
+        pointer += 1;
+        spawned += 1;
+      }
+    }, 200);
+
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      layer.remove();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [danmuEnabled, url, title, danmuEpisode]);
 
   return (
     <div className="relative w-full h-full">
