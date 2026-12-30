@@ -78,7 +78,7 @@ export function parseDanmuPayload(payload: unknown): DanmuComment[] {
 /** danmu_api 上游基地址：支持 `https://host`、`https://host/token`，或单独给 token。 */
 export function danmuUpstreamBase(env: {
   DANMU_API_URL?: string;
-  DANMU_API_TOKEN?: string;
+  DANMU_API_TOKEN?: string;  [key: string]: string | undefined;
 }): string | null {
   const raw = (env.DANMU_API_URL || '').trim().replace(/\/+$/, '');
   if (!raw) return null;
