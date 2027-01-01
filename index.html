@@ -27,6 +27,8 @@ background-size:22px 10px;background-color:var(--surface2);opacity:.7}
 .logo{font-family:"Songti SC","Noto Serif SC",serif;font-size:28px;font-weight:700;letter-spacing:.03em}
 .logo i{color:var(--accent);font-style:normal}
 .tag{color:var(--muted);font-size:12px;letter-spacing:.14em}
+.refresh{margin-left:auto;background:var(--surface);color:var(--accent);border:1px solid var(--line);border-radius:999px;padding:7px 16px;font-size:13px;font-weight:600}
+.refresh.spin{opacity:.55;pointer-events:none}
 main{position:relative;z-index:1;flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:20px 20px calc(32px + env(safe-area-inset-bottom))}
 .wrap{max-width:1080px;margin:0 auto}
 .search{display:flex;gap:8px;max-width:720px}
@@ -131,11 +133,26 @@ pointer-events:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overf
 .eps{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:8px;margin-top:12px}
 .ep{background:var(--surface);border:1px solid var(--line);color:var(--text);border-radius:var(--r-sm);padding:11px 4px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ep.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+#splash{position:fixed;inset:0;z-index:200;background:#0a0c10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;overflow:hidden;transition:opacity .45s var(--ease),visibility .45s}
+#splash.gone{opacity:0;visibility:hidden;pointer-events:none}
+#splash .grid-bg{position:absolute;inset:-40%;background-image:linear-gradient(rgba(88,196,255,.13) 1px,transparent 1px),linear-gradient(90deg,rgba(88,196,255,.13) 1px,transparent 1px);background-size:44px 44px;transform:perspective(420px) rotateX(58deg);animation:sgrid 1.6s linear infinite;mask-image:radial-gradient(ellipse at 50% 55%,#000 30%,transparent 72%)}
+@keyframes sgrid{to{background-position:0 44px,0 0}}
+#splash .ring{position:relative;width:118px;height:118px;border-radius:50%;border:1px solid rgba(88,196,255,.35);display:flex;align-items:center;justify-content:center;animation:sring 1.4s var(--ease) both}
+#splash .ring::before{content:"";position:absolute;inset:-1px;border-radius:50%;border:2px solid transparent;border-top-color:#58c4ff;border-right-color:var(--accent);animation:rot 1.1s linear infinite}
+#splash .ring b{font-family:"Songti SC","Noto Serif SC",serif;font-size:30px;color:#eaf6ff;letter-spacing:.04em}
+#splash .ring b i{color:var(--accent);font-style:normal}
+@keyframes sring{from{opacity:0;transform:scale(.82)}to{opacity:1;transform:none}}
+#splash .sname{position:relative;color:#9fd8ff;font-size:12px;letter-spacing:.55em;text-indent:.55em;animation:sring 1.4s .15s var(--ease) both}
+#splash .sbar{position:relative;width:150px;height:2px;background:rgba(88,196,255,.18);border-radius:2px;overflow:hidden}
+#splash .sbar i{display:block;height:100%;width:40%;background:linear-gradient(90deg,transparent,#58c4ff,var(--accent));animation:sscan 1s ease-in-out infinite alternate}
+@keyframes sscan{from{transform:translateX(-60%)}to{transform:translateX(260%)}}
+#splash .skip{position:absolute;top:calc(16px + env(safe-area-inset-top));right:18px;background:rgba(255,255,255,.08);color:#cfe9ff;border:1px solid rgba(88,196,255,.3);border-radius:999px;padding:6px 14px;font-size:12px}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<header><div class="perf"></div><div class="hrow"><div class="logo">Libre<i>TV</i></div><div class="tag">午 夜 影 院</div></div></header>
+<div id="splash"><div class="grid-bg"></div><div class="ring"><b>Libre<i>TV</i></b></div><div class="sname">午 夜 影 院</div><div class="sbar"><i></i></div><button class="skip" id="splashSkip">跳过</button></div>
+<header><div class="perf"></div><div class="hrow"><div class="logo">Libre<i>TV</i></div><div class="tag">午 夜 影 院</div><button class="refresh" id="refreshBtn" aria-label="刷新主页">↻ 刷新</button></div></header>
 <main id="home"><div class="wrap">
   <form class="search" id="sform"><input id="kw" placeholder="搜电影、电视剧、动漫…" autocomplete="off"><button class="btn" type="submit">搜索</button></form>
   <div class="chips" id="hot"></div>
@@ -205,9 +222,10 @@ const SOURCES=[
 ];
 const PROXIES=[
  u=>"https://corsproxy.link/?url="+encodeURIComponent(u),
+ u=>"https://api.corsproxy.org/"+u,
  u=>"https://api.allorigins.win/raw?url="+encodeURIComponent(u),
- u=>"https://api.codetabs.com/v1/proxy?quest="+encodeURIComponent(u),
  u=>"https://cors.eu.org/"+u,
+ u=>"https://api.codetabs.com/v1/proxy?quest="+encodeURIComponent(u),
 ];
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -216,7 +234,7 @@ function timeoutFetch(url,ms){const c=new AbortController();const t=setTimeout((
 /* hedged proxy fetch: best-known proxy first, others join only if it stalls.
    Old code raced 5 routes x 6 sources = 30 requests; now usually 6. */
 let bestProxy=Math.min(store.get("bestProxy",0),PROXIES.length-1);
-function fetchVia(url,parse,hedgeMs=1000){
+function fetchVia(url,parse,hedgeMs=450){
   const order=[bestProxy,...PROXIES.keys()].filter((v,i,a)=>a.indexOf(v)===i);
   return new Promise((resolve,reject)=>{
     let pending=order.length,settled=false;
@@ -261,22 +279,26 @@ async function queryLite(params,onProgress){
       .finally(()=>{done++;onProgress&&onProgress([...map.values()],ok,done);})));
   return{items:[...map.values()],ok};
 }
-async function enrich(items,onProgress,perSource=8){
+async function enrich(items,onProgress,perSource=60){
   const jobs=SOURCES.map(async s=>{
-    const targets=items.filter(v=>{const va=v.variants.find(x=>x.src===s.name);return va&&va.id&&!va.eps.length;}).slice(0,perSource);
-    if(!targets.length)return;
-    const ids=targets.map(v=>v.variants.find(x=>x.src===s.name).id).join(",");
-    try{const d=await fetchJSON(s.api+"?ac=detail&ids="+ids);
-      const byId=new Map(targets.map(v=>[String(v.variants.find(x=>x.src===s.name).id),v]));
-      (d.list||[]).forEach(vod=>{const item=byId.get(String(vod.vod_id));if(!item)return;
-        const full=normLite(vod,s.name);full.syn=(vod.vod_content||"").replace(/<[^>]+>/g,"").trim();
-        const m=new Map([[item.key,item]]);mergeInto(m,full);});
-      onProgress&&onProgress();
-    }catch{}
+    const targets=items.filter(v=>{const va=v.variants.find(x=>x.src===s.name);return va&&va.id&&(!va.eps.length||!v.pic);}).slice(0,perSource);
+    for(let i=0;i<targets.length;i+=15){
+      const chunk=targets.slice(i,i+15);
+      const ids=chunk.map(v=>v.variants.find(x=>x.src===s.name).id).join(",");
+      try{const d=await fetchJSON(s.api+"?ac=detail&ids="+ids);
+        const byId=new Map(chunk.map(v=>[String(v.variants.find(x=>x.src===s.name).id),v]));
+        (d.list||[]).forEach(vod=>{const item=byId.get(String(vod.vod_id));if(!item)return;
+          const full=normLite(vod,s.name);full.key=item.key;
+          full.syn=(vod.vod_content||"").replace(/<[^>]+>/g,"").trim();
+          const m=new Map([[item.key,item]]);mergeInto(m,full);});
+        onProgress&&onProgress();
+      }catch{}
+    }
   });
   await Promise.allSettled(jobs);
 }
-function card(v,i){return `<button class="card" style="--i:${Math.min(i,18)}" data-k="${esc(v.key)}"><div class="poster">${v.pic?`<img loading="lazy" decoding="async" referrerpolicy="no-referrer" src="${esc(v.pic)}" onerror="this.remove()">`:""}<div class="ph">${esc(v.name)}</div>${v.remarks?`<span class="badge">${esc(v.remarks)}</span>`:""}</div><div class="t">${esc(v.name)}</div><div class="m">${esc([v.year,v.type,v.variants.map(x=>x.src).join("/")].filter(Boolean).join(" · "))}</div></button>`;}
+window.__picFail=function(img){if(img.dataset.px){img.remove();return;}img.dataset.px=1;img.src="https://corsproxy.link/?url="+encodeURIComponent(img.dataset.orig);};
+function card(v,i){return `<button class="card" style="--i:${Math.min(i,18)}" data-k="${esc(v.key)}"><div class="poster">${v.pic?`<img loading="lazy" decoding="async" referrerpolicy="no-referrer" data-orig="${esc(v.pic)}" src="${esc(v.pic)}" onerror="__picFail(this)">`:""}<div class="ph">${esc(v.name)}</div>${v.remarks?`<span class="badge">${esc(v.remarks)}</span>`:""}</div><div class="t">${esc(v.name)}</div><div class="m">${esc([v.year,v.type,v.variants.map(x=>x.src).join("/")].filter(Boolean).join(" · "))}</div></button>`;}
 let catalog=new Map();
 function section(no,title,items,sub){items.forEach(v=>catalog.set(v.key,v));
   return `<h2><span class="no">${no}</span>${esc(title)}${sub?`<small>${esc(sub)}</small>`:""}</h2>`+(items.length?`<div class="grid">${items.map(card).join("")}</div>`:`<div class="empty">暂无内容</div>`);}
@@ -285,7 +307,7 @@ function skeleton(){return `<h2><span class="no">01</span>最近更新<small>正
 function fmtT(s){s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+":":"")+String(m).padStart(h?2:1,"0")+":"+String(x).padStart(2,"0");}
 function homeHead(){
   const hist=store.get("history",[]),favs=store.get("favorites",[]);let html="";
-  if(hist.length)html+=`<h2><span class="no">续</span>继续观看</h2>`+hist.slice(0,6).map(h=>`<button class="rowline" data-hist="${esc(h.key)}">${h.pic?`<img loading="lazy" src="${esc(h.pic)}" onerror="this.remove()">`:""}<span class="grow"><span class="t">${esc(h.name)}</span><span class="m" style="display:block">${esc(h.epName||"")} · 看到 ${fmtT(h.pos)} / ${fmtT(h.dur)}</span><span class="bar" style="display:block"><i style="width:${h.dur?Math.min(100,h.pos/h.dur*100):0}%"></i></span></span><span>›</span></button>`).join("");
+  if(hist.length)html+=`<h2><span class="no">续</span>继续观看</h2>`+hist.slice(0,6).map(h=>`<button class="rowline" data-hist="${esc(h.key)}">${h.pic?`<img loading="lazy" referrerpolicy="no-referrer" data-orig="${esc(h.pic)}" src="${esc(h.pic)}" onerror="__picFail(this)">`:""}<span class="grow"><span class="t">${esc(h.name)}</span><span class="m" style="display:block">${esc(h.epName||"")} · 看到 ${fmtT(h.pos)} / ${fmtT(h.dur)}</span><span class="bar" style="display:block"><i style="width:${h.dur?Math.min(100,h.pos/h.dur*100):0}%"></i></span></span><span>›</span></button>`).join("");
   if(favs.length)html+=section("藏","我的收藏",favs);
   return html;
 }
@@ -304,7 +326,7 @@ function paintGrid(c,head,no,title,items,sub){
       const poster=cardEl.querySelector(".poster");
       if(v.pic&&poster&&!poster.querySelector("img")){
         const img=document.createElement("img");img.loading="lazy";img.decoding="async";
-        img.referrerPolicy="no-referrer";img.onerror=()=>img.remove();img.src=v.pic;
+        img.referrerPolicy="no-referrer";img.dataset.orig=v.pic;img.onerror=()=>window.__picFail(img);img.src=v.pic;
         poster.insertBefore(img,poster.firstChild);
       }
       const m=cardEl.querySelector(".m");
@@ -348,7 +370,7 @@ async function loadHome(){
     if(token!==homeToken)return;
     if(!items.length){if(!cached)c.innerHTML=head+`<div class="empty">资源站暂时连不上，稍后重新搜索试试。</div>`;return;}
     const top=render(items,ok,SOURCES.length);
-    enrich(top,()=>{if(token===homeToken)render(items,ok,SOURCES.length);},10).then(()=>{
+    enrich(top,()=>{if(token===homeToken)render(items,ok,SOURCES.length);}).then(()=>{
       if(token!==homeToken)return;
       render(items,ok,SOURCES.length);
       store.set("homeCache",{t:Date.now(),items:top.map(v=>({...v,syn:"",
@@ -372,11 +394,14 @@ async function doSearch(kw){
     if(token!==homeToken)return;
     if(!items.length){c.innerHTML=`<div class="empty">没搜到「${esc(kw)}」，换个名字试试。</div>`;return;}
     render(items,ok,SOURCES.length);
-    enrich(items.slice(0,36),()=>{if(token===homeToken)render(items,ok,SOURCES.length);},12)
+    enrich(items.slice(0,60),()=>{if(token===homeToken)render(items,ok,SOURCES.length);})
       .then(()=>{if(token===homeToken)render(items,ok,SOURCES.length);});
   }catch{c.innerHTML=`<div class="empty">搜索失败，网络或代理暂时不可用，稍后再试。</div>`;}
 }
 $("#sform").addEventListener("submit",e=>{e.preventDefault();const kw=$("#kw").value.trim();if(kw)doSearch(kw);});
+$("#refreshBtn").onclick=async()=>{const b=$("#refreshBtn");b.classList.add("spin");b.textContent="↻ 刷新中";
+  $("#kw").value="";paintSig="";store.set("homeCache",null);
+  try{await loadHome();}finally{b.classList.remove("spin");b.textContent="↻ 刷新";}};
 ["庆余年","凡人修仙传","流浪地球","繁花","三体"].forEach(k=>{const b=document.createElement("button");b.className="chip";b.textContent=k;b.onclick=()=>{$("#kw").value=k;doSearch(k);};$("#hot").appendChild(b);});
 document.addEventListener("click",e=>{
   const h=e.target.closest("[data-hist]");if(h){const rec=store.get("history",[]).find(x=>x.key===h.dataset.hist);if(rec)openItem(rec.item,rec);return;}
@@ -476,6 +501,7 @@ function loadHls(){if(window.Hls||v.canPlayType("application/vnd.apple.mpegurl")
   const cdns=["https://cdn.bootcdn.net/ajax/libs/hls.js/1.5.18/hls.min.js","https://cdn.staticfile.org/hls.js/1.5.18/hls.min.js","https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"];
   hlsLoading=(async()=>{for(const u of cdns){try{await new Promise((res,rej)=>{const s=document.createElement("script");s.src=u;s.onload=res;s.onerror=rej;document.head.appendChild(s);});if(window.Hls)return;}catch{}}})();return hlsLoading;}
 async function playEp(i,pos){
+  if(!pos)playFails=playFails||0;
   curEp=i;renderDetail();
   const ep=cur.variants[curVar].eps[i];if(!ep)return;
   stopDanmu();danmuList=[];dmToken++;
@@ -490,6 +516,12 @@ async function playEp(i,pos){
     else{v.src=ep.url;v.addEventListener("loadedmetadata",start,{once:true});}}
   updateQualityBtn();loadDanmu();
 }
+let playFails=0;
+v.addEventListener("error",()=>{if(!cur||!$("#player").classList.contains("open"))return;
+  if(++playFails>cur.variants.length){$("#spin").classList.remove("on");toast("播放失败，换一部或稍后再试");return;}
+  const nxt=cur.variants.findIndex((x,i)=>i!==curVar&&x.eps.length);
+  if(nxt>=0){curVar=nxt;toast("这个源播不了，自动换"+cur.variants[nxt].src+"源");renderDetail();playEp(Math.min(curEp,cur.variants[nxt].eps.length-1),0);}
+  else{$("#spin").classList.remove("on");toast("播放失败，稍后再试");}});
 v.addEventListener("waiting",()=>$("#spin").classList.add("on"));
 v.addEventListener("playing",()=>$("#spin").classList.remove("on"));
 v.addEventListener("canplay",()=>$("#spin").classList.remove("on"));
@@ -836,6 +868,8 @@ function danmuTick(){
   }
 }
 loadHome();
+(function(){const sp=$("#splash");if(!sp)return;const hide=()=>sp.classList.add("gone");
+  setTimeout(hide,1400);sp.addEventListener("click",hide);})();
 </script>
 </body>
 </html>
