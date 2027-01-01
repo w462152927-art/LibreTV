@@ -140,7 +140,7 @@ pointer-events:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overf
   <form class="search" id="sform"><input id="kw" placeholder="搜电影、电视剧、动漫…" autocomplete="off"><button class="btn" type="submit">搜索</button></form>
   <div class="chips" id="hot"></div>
   <div id="content"></div>
-  <div class="note">六个资源站实时现查（经公开跨域代理转发，源站不支持浏览器直连），先出片单、海报随后补齐；上次首页会先秒开再后台刷新。视频流与海报由源站 CDN 直连。弹幕按 PandaTv 方式自动匹配爱奇艺 / 腾讯视频 / 芒果TV / B站，先出前段、后台续拉。收藏、历史、续播与弹幕设置存在本机浏览器。</div>
+  <div class="note">八个资源站实时现查（母鸡/魔都/ikun 等高清源优先，实测多为 1080p，个别片有 2K/4K 档）（经公开跨域代理转发，源站不支持浏览器直连），先出片单、海报随后补齐；上次首页会先秒开再后台刷新。视频流与海报由源站 CDN 直连。弹幕按 PandaTv 方式自动匹配爱奇艺 / 腾讯视频 / 芒果TV / B站，先出前段、后台续拉。收藏、历史、续播与弹幕设置存在本机浏览器。</div>
 </div></main>
 
 <div id="player">
@@ -194,11 +194,13 @@ pointer-events:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overf
 <script>
 "use strict";
 const SOURCES=[
+ {name:"母鸡",api:"https://mujiziyuan00.com/api.php/provide/vod"},
+ {name:"魔都",api:"https://www.mdzyapi.com/api.php/provide/vod"},
+ {name:"ikun",api:"https://ikunzyapi.com/api.php/provide/vod"},
+ {name:"360",api:"https://360zy.com/api.php/provide/vod"},
  {name:"非凡",api:"https://cj.ffzyapi.com/api.php/provide/vod"},
- {name:"暴风",api:"https://bfzyapi.com/api.php/provide/vod"},
- {name:"量子",api:"https://cj.lziapi.com/api.php/provide/vod"},
- {name:"光速",api:"https://api.guangsuapi.com/api.php/provide/vod"},
  {name:"百度",api:"https://api.apibdzy.com/api.php/provide/vod"},
+ {name:"光速",api:"https://api.guangsuapi.com/api.php/provide/vod"},
  {name:"极速",api:"https://jszyapi.com/api.php/provide/vod"},
 ];
 const PROXIES=[
@@ -287,31 +289,68 @@ function homeHead(){
   if(favs.length)html+=section("藏","我的收藏",favs);
   return html;
 }
+
+/* stable paint: progressive/enrich updates must NOT rebuild the grid,
+   rebuilding destroys <img> nodes -> posters reload & flicker and the
+   rise animation replays. Same key order = update in place only. */
+let paintSig="";
+function paintGrid(c,head,no,title,items,sub){
+  items.forEach(v=>catalog.set(v.key,v));
+  const sig=no+title+"|"+items.map(v=>v.key).join(",");
+  if(sig===paintSig&&c.querySelector(".grid")){
+    const sm=c.querySelector("h2 small");if(sm&&sub)sm.textContent=sub;
+    items.forEach(v=>{
+      const cardEl=c.querySelector(`.card[data-k="${CSS.escape(v.key)}"]`);if(!cardEl)return;
+      const poster=cardEl.querySelector(".poster");
+      if(v.pic&&poster&&!poster.querySelector("img")){
+        const img=document.createElement("img");img.loading="lazy";img.decoding="async";
+        img.referrerPolicy="no-referrer";img.onerror=()=>img.remove();img.src=v.pic;
+        poster.insertBefore(img,poster.firstChild);
+      }
+      const m=cardEl.querySelector(".m");
+      if(m)m.textContent=[v.year,v.type,v.variants.map(x=>x.src).join("/")].filter(Boolean).join(" · ");
+    });
+    return;
+  }
+  const grid=c.querySelector(".grid");
+  const existing=grid?[...grid.querySelectorAll(".card[data-k]")].map(el=>el.dataset.k):[];
+  if(grid&&existing.length&&existing.every(k=>items.some(v=>v.key===k))){
+    /* progressive arrival: append only new cards, existing posters untouched */
+    paintSig=sig;
+    const sm=c.querySelector("h2 small");if(sm&&sub)sm.textContent=sub;
+    items.filter(v=>!existing.includes(v.key)).forEach((v,i)=>{
+      const t=document.createElement("template");t.innerHTML=card(v,existing.length+i).trim();
+      grid.appendChild(t.content.firstChild);});
+    paintGrid(c,head,no,title,items,sub);return;
+  }
+  paintSig=sig;
+  c.innerHTML=head+section(no,title,items,sub);
+}
 let homeToken=0;
 async function loadHome(){
   const token=++homeToken,c=$("#content"),head=homeHead();
   const cached=store.get("homeCache",null);
   if(cached&&cached.items&&cached.items.length){
     cached.items.forEach(v=>catalog.set(v.key,v));
-    c.innerHTML=head+section("01","最近更新",cached.items,"上次缓存 · 后台刷新中");
+    paintSig="";paintGrid(c,head,"01","最近更新",cached.items,"上次缓存 · 后台刷新中");
   }else c.innerHTML=head+skeleton();
   let rendered=false;
   const render=(items,ok,done)=>{
     if(token!==homeToken)return;
     items.sort((a,b)=>b.time.localeCompare(a.time));
     const top=items.slice(0,48);rendered=true;
-    c.innerHTML=head+section("01","最近更新",top,
-      done<6?`已到 ${done}/6 个源…`:ok+"/6 个源 · "+new Date().toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit"})+" 更新");
+    paintGrid(c,head,"01","最近更新",top,
+      done<SOURCES.length?`已到 ${done}/${SOURCES.length} 个源…`:ok+"/"+SOURCES.length+" 个源 · "+new Date().toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit"})+" 更新");
     return top;
   };
   try{
     const{items,ok}=await queryLite("pg=1",(it,o,d)=>render(it,o,d));
     if(token!==homeToken)return;
     if(!items.length){if(!cached)c.innerHTML=head+`<div class="empty">资源站暂时连不上，稍后重新搜索试试。</div>`;return;}
-    const top=render(items,ok,6);
-    enrich(top,()=>{if(token===homeToken)render(items,ok,6);},10).then(()=>{
+    const top=render(items,ok,SOURCES.length);
+    enrich(top,()=>{if(token===homeToken)render(items,ok,SOURCES.length);},10).then(()=>{
       if(token!==homeToken)return;
-      render(items,ok,6);
+      render(items,ok,SOURCES.length);
       store.set("homeCache",{t:Date.now(),items:top.map(v=>({...v,syn:"",
         variants:v.variants.map(x=>({src:x.src,id:x.id,eps:[]}))}))});
     });
@@ -319,22 +358,22 @@ async function loadHome(){
   if("requestIdleCallback"in window)requestIdleCallback(()=>loadHls(),{timeout:4000});
 }
 async function doSearch(kw){
-  const token=++homeToken,c=$("#content");
+  const token=++homeToken,c=$("#content");paintSig="";
   c.innerHTML=skeleton().replace("最近更新","搜索「"+esc(kw)+"」");
   const render=(items,ok,done)=>{
     if(token!==homeToken)return items;
     items.sort((a,b)=>(b.name===kw)-(a.name===kw)||b.variants.length-a.variants.length||b.time.localeCompare(a.time));
-    c.innerHTML=section("搜","搜索结果",items.slice(0,60),
-      done<6?`已到 ${done}/6 个源…`:ok+"/6 个源已响应");
+    paintGrid(c,"","搜","搜索结果",items.slice(0,60),
+      done<SOURCES.length?`已到 ${done}/${SOURCES.length} 个源…`:ok+"/"+SOURCES.length+" 个源已响应");
     return items;
   };
   try{
     const{items,ok}=await queryLite("wd="+encodeURIComponent(kw),(it,o,d)=>render(it,o,d));
     if(token!==homeToken)return;
     if(!items.length){c.innerHTML=`<div class="empty">没搜到「${esc(kw)}」，换个名字试试。</div>`;return;}
-    render(items,ok,6);
-    enrich(items.slice(0,36),()=>{if(token===homeToken)render(items,ok,6);},12)
-      .then(()=>{if(token===homeToken)render(items,ok,6);});
+    render(items,ok,SOURCES.length);
+    enrich(items.slice(0,36),()=>{if(token===homeToken)render(items,ok,SOURCES.length);},12)
+      .then(()=>{if(token===homeToken)render(items,ok,SOURCES.length);});
   }catch{c.innerHTML=`<div class="empty">搜索失败，网络或代理暂时不可用，稍后再试。</div>`;}
 }
 $("#sform").addEventListener("submit",e=>{e.preventDefault();const kw=$("#kw").value.trim();if(kw)doSearch(kw);});
@@ -353,13 +392,41 @@ const ICON={play:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l
 pause:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>'};
 function toast(s){const t=$("#toast");t.textContent=s;t.classList.add("show");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("show"),2600);}
 function flash(icon){const f=$("#flash");f.innerHTML=icon;f.classList.add("on");clearTimeout(f._h);f._h=setTimeout(()=>f.classList.remove("on"),420);}
+
+/* ---- real quality probe: parse master m3u8 variants, never fake labels ---- */
+const qCache=new Map();
+function qLabel(q){if(!q)return"";const w=q.w||0,h=q.h||0;
+  const tier=w>=3800||h>=2100?"4K":w>=2500||h>=1400?"2K":h?h+"p":w?w+"宽":"";
+  return tier+(q.bw?" · "+(q.bw/1000000).toFixed(1)+"Mbps":"");}
+async function probeQuality(va){
+  if(!va.eps.length)return null;
+  if(va.q!==undefined)return va.q;
+  const url=va.eps[Math.min(curEp,va.eps.length-1)].url;
+  if(qCache.has(url)){va.q=qCache.get(url);return va.q;}
+  try{
+    const text=await Promise.race([
+      fetchVia(url,r=>r.text(),700),
+      new Promise((_,rej)=>setTimeout(rej,9000))]);
+    let best=null;
+    for(const line of text.split("\n")){
+      if(!line.includes("EXT-X-STREAM-INF"))continue;
+      const bw=+(line.match(/BANDWIDTH=(\d+)/)||[])[1]||0;
+      const res=line.match(/RESOLUTION=(\d+)x(\d+)/);
+      const cand={w:res?+res[1]:0,h:res?+res[2]:0,bw};
+      if(!best||cand.h>best.h||(cand.h===best.h&&cand.bw>best.bw))best=cand;
+    }
+    va.q=best; /* null = single-tier media playlist, height known after play */
+  }catch{va.q=null;}
+  qCache.set(url,va.q);return va.q;
+}
+function qScore(va){return va.q?(va.q.h*1000000+va.q.bw):0;}
 async function openItem(item,resume){
   cur=item;curVar=0;curEp=0;
   if(resume){const i=item.variants.findIndex(x=>x.src===resume.src);if(i>=0)curVar=i;
     curEp=Math.min(resume.ep||0,Math.max(0,item.variants[curVar].eps.length-1));}
   $("#player").classList.add("open");renderDetail();
-  if(!cur.variants[curVar].eps.length){
-    toast("正在加载播放地址…");
+  if(cur.variants.some(x=>!x.eps.length)){
+    toast("正在加载播放地址并实测清晰度…");
     await enrich([cur],null,1);
     if(!cur.variants[curVar].eps.length){
       const alt=cur.variants.findIndex(x=>x.eps.length);
@@ -368,6 +435,17 @@ async function openItem(item,resume){
     }
     curEp=Math.min(curEp,cur.variants[curVar].eps.length-1);
   }
+  /* probe every source's real resolution/bitrate, best first */
+  await Promise.allSettled(cur.variants.filter(x=>x.eps.length).map(probeQuality));
+  const keepSrc=resume?cur.variants[curVar].src:null;
+  cur.variants.sort((a,b)=>qScore(b)-qScore(a));
+  curVar=keepSrc?Math.max(0,cur.variants.findIndex(x=>x.src===keepSrc)):0;
+  if(!cur.variants[curVar].eps.length){
+    const alt=cur.variants.findIndex(x=>x.eps.length);
+    if(alt>=0)curVar=alt;
+  }
+  curEp=Math.min(curEp,Math.max(0,cur.variants[curVar].eps.length-1));
+  renderDetail();
   playEp(curEp,resume?resume.pos:0);
 }
 function epButtons(){return cur.variants[curVar].eps.map((e,i)=>`<button class="ep ${i===curEp?"on":""}" data-ep="${i}">${esc(e.name)}</button>`).join("");}
@@ -376,12 +454,13 @@ function renderDetail(){
   $("#psyn").textContent=[cur.year,cur.type,cur.remarks,cur.syn].filter(Boolean).join(" · ");
   const favs=store.get("favorites",[]),isFav=favs.some(f=>f.key===cur.key);
   const fb=$("#favBtn");fb.textContent=isFav?"已收藏":"收藏";fb.classList.toggle("on",isFav);
-  $("#srcs").innerHTML=cur.variants.map((x,i)=>`<button class="chip ${i===curVar?"on":""}" data-src="${i}">${esc(x.src)}源${x.eps.length?" · "+x.eps.length+"集":""}</button>`).join("");
+  $("#srcs").innerHTML=cur.variants.map((x,i)=>`<button class="chip ${i===curVar?"on":""}" data-src="${i}">${esc(x.src)}源${x.q?" · "+esc(qLabel(x.q)):""}${x.eps.length?" · "+x.eps.length+"集":""}</button>`).join("");
   $("#eps").innerHTML=epButtons();$("#epsFs").innerHTML=epButtons();
 }
 $("#srcs").addEventListener("click",async e=>{const b=e.target.closest("[data-src]");if(!b)return;
   curVar=+b.dataset.src;
   if(!cur.variants[curVar].eps.length){toast("正在加载这个源…");await enrich([cur],null,1);}
+  await probeQuality(cur.variants[curVar]);
   curEp=Math.min(curEp,Math.max(0,cur.variants[curVar].eps.length-1));renderDetail();
   if(cur.variants[curVar].eps.length)playEp(curEp,v.currentTime);else toast("这个源暂时拿不到播放地址");});
 function epClick(e){const b=e.target.closest("[data-ep]");if(b){playEp(+b.dataset.ep,0);$("#epPanel").classList.remove("open");}}
@@ -405,8 +484,8 @@ async function playEp(i,pos){
   const start=()=>{if(pos&&pos>5){try{v.currentTime=pos;}catch{}}v.play().catch(()=>{});pokeCtrl();};
   if(v.canPlayType("application/vnd.apple.mpegurl")){v.src=ep.url;v.addEventListener("loadedmetadata",start,{once:true});}
   else{await loadHls();
-    if(window.Hls&&Hls.isSupported()){hls=new Hls({enableWorker:true,maxBufferLength:30});hls.loadSource(ep.url);hls.attachMedia(v);
-      hls.on(Hls.Events.MANIFEST_PARSED,start);
+    if(window.Hls&&Hls.isSupported()){hls=new Hls({enableWorker:true,maxBufferLength:30,capLevelToPlayerSize:false,abrEwmaDefaultEstimate:8000000});hls.loadSource(ep.url);hls.attachMedia(v);
+      hls.on(Hls.Events.MANIFEST_PARSED,()=>{if(hls.levels.length>1){let bi=0;hls.levels.forEach((l,i)=>{if((l.height||0)>(hls.levels[bi].height||0))bi=i;});hls.currentLevel=bi;}start();updateQualityBtn();});
       hls.on(Hls.Events.ERROR,(_,d)=>{if(d.fatal){$("#spin").classList.remove("on");toast("播放出错，试试换源");}});}
     else{v.src=ep.url;v.addEventListener("loadedmetadata",start,{once:true});}}
   updateQualityBtn();loadDanmu();
@@ -467,19 +546,10 @@ function showMenu(items){const m=$("#menu");closePanels("menu");
 document.addEventListener("click",e=>{if(!e.target.closest("#menu,.panel,.cbtn"))closePanels();});
 $("#speedBtn").onclick=()=>showMenu([0.5,0.75,1,1.25,1.5,2,3].map(r=>({label:r+"x",on:v.playbackRate===r,
   fn:()=>{v.playbackRate=r;$("#speedBtn").textContent=r===1?"倍速":r+"x";}})));
-function qualityLabel(){if(hls&&hls.levels&&hls.levels.length>1){const lv=hls.levels[hls.currentLevel];return lv&&lv.height?lv.height+"p":"自动";}
-  return v.videoHeight?v.videoHeight+"p":"清晰度";}
-function updateQualityBtn(){$("#qualityBtn").textContent=qualityLabel();}
-v.addEventListener("loadedmetadata",updateQualityBtn);v.addEventListener("resize",updateQualityBtn);
-$("#qualityBtn").onclick=()=>{
-  if(hls&&hls.levels&&hls.levels.length>1){
-    const items=[{label:"自动",on:hls.autoLevelEnabled,fn:()=>{hls.currentLevel=-1;toast("清晰度：自动");}}];
-    hls.levels.map((l,i)=>({l,i})).sort((a,b)=>b.l.height-a.l.height).forEach(({l,i})=>
-      items.push({label:(l.height?l.height+"p":Math.round(l.bitrate/1000)+"kbps"),on:!hls.autoLevelEnabled&&hls.currentLevel===i,
-        fn:()=>{hls.currentLevel=i;toast("清晰度："+(l.height?l.height+"p":"已切换"));setTimeout(updateQualityBtn,800);}}));
-    showMenu(items);
-  }else toast("当前源只有一档"+(v.videoHeight?"（"+v.videoHeight+"p）":"")+"，换源可能有更高清");
-};
+function qualityLabel(){const va=cur&&cur.variants[curVar];
+  if(va&&va.q)return qLabel(va.q);
+  if(hls&&hls.levels&&hls.levels.length>1){const lv=hls.levels[hls.currentLevel];return lv&&lv.height?lv.height+"p":"自动";}
+  return v.videoHeight?v.videoHeight+"p":"清晰度";};
 /* gestures: tap toggle controls, double-tap sides +-10s, long-press 2x,
    vertical swipe left=brightness right=volume, horizontal swipe=seek */
 let lastTap=0,pressTimer=null,pressing=false,gStart=null,brightness=1;
